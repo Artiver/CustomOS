@@ -16,8 +16,10 @@
 #    KALI_DOCKER_SUITE=trixie          Kali 使用的 docker-ce 仓库 suite
 #    LOG_FILE=/tmp/customos.log        日志路径（默认 /var/log/customos-<时间>.log）
 #
-#  离线包：把下面"离线包版本"中列出的文件放到本脚本同目录，存在才会安装；
-#          curl 类步骤（nvm / rust / uv / poetry）以同名标记文件是否存在决定是否执行。
+#  离线包：把下面"离线包版本"中的文件名放到本脚本同目录，存在才会安装；文件名支持
+#          shell 通配符（如 go*.linux-amd64.tar.gz），多版本共存时自动选版本号最大的，
+#          升级离线包后无需改脚本。curl 类步骤（nvm / rust / uv / poetry）以同名标记
+#          文件是否存在决定是否执行。
 # =============================================================================
 set -uo pipefail
 
@@ -119,15 +121,18 @@ KICBASE_VERSION="${KICBASE_VERSION:-v0.0.51}"
 CONTAINERD_CFG="/etc/containerd/config.toml"
 CONTAINERD_CERTS_DIR="/etc/containerd/certs.d"
 
-# ------------------------------ 离线包版本 -----------------------------------
-# https://mirrors.aliyun.com/golang/go1.26.12.linux-amd64.tar.gz
-golang="go1.26.12.linux-amd64.tar.gz"
+# ------------------------ 离线包版本（支持通配符匹配） ------------------------
+# 这里写文件名即可，支持 shell 通配符（* ? [...]）：运行时在脚本同目录展开，同一类
+# 离线包存在多个版本时按版本号（sort -V）取最大的一个，所以升级后不用再改本文件。
+# 不写通配符时与原来的精确文件名行为一致。
+# https://mirrors.aliyun.com/golang/
+golang="go*.linux-amd64.tar.gz"
 # https://github.com/containerd/nerdctl/releases
-containerd="nerdctl-full-2.4.3-linux-amd64.tar.gz"
-# https://downloads01-he-fi.apache.org/maven/maven-3
-apache_maven="apache-maven-3.10.3-bin.tar.gz"
+containerd="nerdctl-full-*-linux-amd64.tar.gz"
+# https://mirrors.huaweicloud.com/apache/maven/maven-3/
+apache_maven="apache-maven-*-bin.tar.gz"
 # https://go.microsoft.com/fwlink/?LinkID=760868
-vs_code='code_1.150.0-1796795979_amd64.deb'
+vs_code='code_*_amd64.deb'
 # https://mirrors.tencent.com/nodejs-release
 # 同名标记文件存在即执行（内容非空时优先本地执行）
 nvm='nvm-install.sh'
@@ -139,19 +144,19 @@ uv='uv-installer.sh'
 # https://install.python-poetry.org
 poetry='poetry-install.sh'
 # https://github.com/lxgw/LxgwWenKai
-font_lxgw='lxgw-wenkai-v1.530.zip'
+font_lxgw='lxgw-wenkai-v*.zip'
 # https://github.com/subframe7536/maple-font
-font_maple_font='MapleMonoNL-NF-CN-unhinted.zip'
+font_maple_font='MapleMonoNL-NF-CN-unhinted*.zip'
 # https://github.com/JetBrains/JetBrainsMono/releases
-font_jetbrains_mono='JetBrainsMono-2.304.zip'
+font_jetbrains_mono='JetBrainsMono-*.zip'
 # https://adoptium.net/zh-CN/temurin/releases?version=8&os=any&arch=any
-jdk8='OpenJDK8U-jdk_x64_linux_hotspot_8u514b01.tar.gz'
-jdk11='OpenJDK11U-jdk_x64_linux_hotspot_11.0.33.1_1.tar.gz'
-jdk17='OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz'
-jdk21='OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz'
-jdk25='OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz'
+jdk8='OpenJDK8U-jdk_x64_linux_hotspot_*.tar.gz'
+jdk11='OpenJDK11U-jdk_x64_linux_hotspot_*.tar.gz'
+jdk17='OpenJDK17U-jdk_x64_linux_hotspot_*.tar.gz'
+jdk21='OpenJDK21U-jdk_x64_linux_hotspot_*.tar.gz'
+jdk25='OpenJDK25U-jdk_x64_linux_hotspot_*.tar.gz'
 # https://www.nvidia.cn/drivers/details/259050/
-nvidia_driver='NVIDIA-Linux-x86_64-580.142.run'
+nvidia_driver='NVIDIA-Linux-x86_64-*.run'
 
 # ================================ 日志 ======================================
 
@@ -229,11 +234,24 @@ unit_exists() {
     systemctl list-unit-files --no-pager "$1" 2>/dev/null | grep -q "^${1}"
 }
 
-# 离线包路径；不存在时返回非 0
+# 离线包路径；不存在时返回非 0。
+# 参数可以是精确文件名，也可以是 shell 通配符（如 go*.linux-amd64.tar.gz）：
+# 含通配符时在脚本同目录展开，多个版本共存时按版本号（sort -V）取最大的一个。
 artifact() {
-    local p="${SCRIPT_DIR}/$1"
-    [[ -f $p ]] || return 1
-    printf '%s' "$p"
+    local pat="${SCRIPT_DIR}/$1" best p
+    if [[ $1 != *'*'* && $1 != *'?'* && $1 != *'['* ]]; then
+        [[ -f $pat ]] || return 1
+        printf '%s' "$pat"
+        return 0
+    fi
+    local -a hits=()
+    mapfile -t hits < <(compgen -G "$pat")
+    [[ ${#hits[@]} -gt 0 ]] || return 1
+    best=$(for p in "${hits[@]}"; do
+               [[ -f $p ]] && printf '%s\n' "$p"
+           done | sort -V | tail -n 1)
+    [[ -n $best ]] || return 1
+    printf '%s' "$best"
 }
 
 # 普通用户（uid 1000..65533，且家目录为绝对路径）
@@ -378,18 +396,18 @@ install_fonts() {
     if f=$(artifact "$font_lxgw"); then
         install -d -m 755 /usr/share/fonts/lxgw-wenkai
         unzip -q -o -j "$f" -d /usr/share/fonts/lxgw-wenkai || { warn "霞鹜文楷解压失败"; rc=1; }
-        log "已安装 霞鹜文楷"
+        log "已安装 霞鹜文楷（${f##*/}）"
     fi
     if f=$(artifact "$font_maple_font"); then
         install -d -m 755 /usr/share/fonts/maple-font
         unzip -q -o "$f" -d /usr/share/fonts/maple-font || { warn "Maple Font 解压失败"; rc=1; }
-        log "已安装 Maple Font"
+        log "已安装 Maple Font（${f##*/}）"
     fi
     if f=$(artifact "$font_jetbrains_mono"); then
         install -d -m 755 /usr/share/fonts/jetbrains-mono-font
         unzip -q -o -j "$f" 'fonts/ttf/*' -d /usr/share/fonts/jetbrains-mono-font \
             || { warn "JetBrainsMono 解压失败"; rc=1; }
-        log "已安装 JetBrainsMono"
+        log "已安装 JetBrainsMono（${f##*/}）"
     fi
     command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1
     return $rc
@@ -399,7 +417,7 @@ install_golang() {
     local f
     f=$(artifact "$golang") || { log "未找到 ${golang}，跳过 Go"; return 0; }
     tar -xzf "$f" -C /usr/local || { warn "Go 解压失败"; return 1; }
-    log "Go 已解压到 /usr/local/go（PATH 由 /etc/profile.d/99-customos.sh 提供）"
+    log "Go 已解压到 /usr/local/go（${f##*/}；PATH 由 /etc/profile.d/99-customos.sh 提供）"
 }
 
 # nerdctl-full：二进制解压到 /usr/local，registry 镜像走 certs.d（containerd 1.x/2.x 通用）
@@ -452,7 +470,7 @@ EOF
         systemctl enable --now buildkit.service >/dev/null 2>&1 || warn "buildkit 启动失败"
     fi
 
-    log "nerdctl / containerd 安装完成"
+    log "nerdctl / containerd 安装完成（${f##*/}）"
     return $rc
 }
 
@@ -487,7 +505,7 @@ install_maven() {
   </profiles>
 </settings>
 EOF
-    log "Maven 已安装到 ${maven}"
+    log "Maven 已安装到 ${maven}（${f##*/}）"
 }
 
 install_nvm() {
@@ -622,9 +640,9 @@ install_jdks() {
                 [[ -x ${dir}/bin/${b} ]] || continue
                 update-alternatives --install "/usr/bin/${b}" "$b" "${dir}/bin/${b}" "$((v * 10))" >/dev/null
             done
-            log "JDK ${v} -> ${dir}（已注册 alternatives，优先级 $((v * 10))）"
+            log "JDK ${v} -> ${dir}（${f##*/}，已注册 alternatives，优先级 $((v * 10))）"
         else
-            log "JDK ${v} -> ${dir}（无 update-alternatives，请手工选择）"
+            log "JDK ${v} -> ${dir}（${f##*/}，无 update-alternatives，请手工选择）"
         fi
     done
     return $rc
@@ -635,7 +653,7 @@ install_vscode() {
     f=$(artifact "$vs_code") || { log "未找到 ${vs_code}，跳过 VSCode"; return 0; }
     apt_install "$f" \
         || { warn "VSCode 安装失败（apt 自动补依赖失败时可手工 dpkg -i）"; return 1; }
-    log "VSCode 已安装"
+    log "VSCode 已安装（${f##*/}）"
 }
 
 do_software() {
@@ -1006,7 +1024,7 @@ EOF
         printf 'export UV_PYTHON_INSTALL_MIRROR=%q\n' "$uv_python"
         printf 'export UV_INSECURE_HOST=%q\n' "$python_host"
         printf '\n# go\n'
-        printf 'export GOPROXY=%q\n' "$go_source"
+        printf 'export PATH=/usr/local/go/bin:$PATH\n'
         printf '\n# 文件末尾保持成功状态，避免被 set -e 的调用方误判\n'
         printf 'true\n'
     } >> "$f"
