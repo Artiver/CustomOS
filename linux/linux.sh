@@ -32,7 +32,9 @@ DOCKER_NO_PROXY="${DOCKER_NO_PROXY:-.aliyuncs.com,.edu.cn,.1ms.run,10.0.0.0/8,19
 
 # INSECURE=1 时对 curl / npm 关闭 TLS 校验（等价于老版本的 -k / strict-ssl false）
 INSECURE="${INSECURE:-0}"
-CURL_OPTS=(-fsSL --retry 3 --retry-delay 2)
+# --connect-timeout 10：建连阶段（含 TLS 握手）最多等 10s，避免被墙/丢包时卡满默认 300s
+# --speed-limit/--speed-time：连上后 30s 内平均速度低于 1KB/s 视为卡死则中断（不动大文件的正常慢速下载）
+CURL_OPTS=(-fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --speed-limit 1024 --speed-time 30)
 CURL_K=()
 [[ ${INSECURE} == 1 ]] && CURL_K=(-k)
 # 是否安装 nerdctl-full（含 containerd/buildkit 二进制），与 docker 二选一更稳妥
@@ -284,9 +286,6 @@ detect_os() {
     # shellcheck disable=SC1091
     . /etc/os-release
     local id="${ID:-}" codename="${VERSION_CODENAME:-}"
-    if [[ -z $codename ]]; then
-        codename=$(awk -F= '/^VERSION_CODENAME=/{gsub(/"/, "", $2); print $2}' /etc/os-release)
-    fi
     [[ -n $id && -n $codename ]] || { warn "无法从 /etc/os-release 识别发行版"; return 1; }
     printf '%s:%s' "${id,,}" "$codename"
 }
@@ -634,7 +633,7 @@ install_jdks() {
 install_vscode() {
     local f
     f=$(artifact "$vs_code") || { log "未找到 ${vs_code}，跳过 VSCode"; return 0; }
-    DEBIAN_FRONTEND=noninteractive apt install -y "$f" \
+    apt_install "$f" \
         || { warn "VSCode 安装失败（apt 自动补依赖失败时可手工 dpkg -i）"; return 1; }
     log "VSCode 已安装"
 }
@@ -680,7 +679,7 @@ do_install_docker() {
 
     apt_install ca-certificates curl || { err "安装 ca-certificates/curl 失败"; return 1; }
     install -d -m 0755 /etc/apt/keyrings
-    curl -fsSL "${repo_uri}/gpg" -o /etc/apt/keyrings/docker.asc \
+    curl "${CURL_OPTS[@]}" "${CURL_K[@]}" -o /etc/apt/keyrings/docker.asc "${repo_uri}/gpg" \
         || { err "下载 docker GPG 公钥失败"; return 1; }
     chmod a+r /etc/apt/keyrings/docker.asc
     cat > /etc/apt/sources.list.d/docker.list <<EOF
@@ -906,7 +905,7 @@ do_nvidia() {
     f=$(artifact "$nvidia_driver") || { log "未找到 ${nvidia_driver}，跳过 NVIDIA 驱动"; return 0; }
 
     printf 'blacklist nouveau\noptions nouveau modeset=0\n' > /etc/modprobe.d/blacklist-nvidia-nouveau.conf
-    DEBIAN_FRONTEND=noninteractive apt install -y gcc g++ cmake pkg-config libglvnd-dev \
+    apt_install gcc g++ cmake pkg-config libglvnd-dev \
         "linux-headers-$(uname -r)" || { err "安装编译依赖或内核头文件失败"; return 1; }
     update-initramfs -u || warn "update-initramfs 失败"
     warn "即将切换到多用户模式（会关闭当前图形会话），装完会自动切回"
@@ -1117,9 +1116,6 @@ main() {
     detect_proxy
     init_os || die "系统识别失败"
 
-    CURL_OPTS=(-fsSL --retry 3 --retry-delay 2)
-    CURL_K=()
-    [[ ${INSECURE} == 1 ]] && CURL_K=(-k)
     if [[ ${INSECURE} == 1 ]]; then
         warn "已关闭 TLS 校验（INSECURE=1），仅建议在代理做中间人时使用"
     fi
