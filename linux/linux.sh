@@ -531,7 +531,6 @@ EOF
         as_user "$u" "$script" || { warn "${u}: nvm 安装脚本失败"; rc=1; continue; }
 
         script=$(cat <<EOF
-$(proxy_exports)
 export NVM_DIR="\$HOME/.nvm"
 [ -s "\$NVM_DIR/nvm.sh" ] && . "\$NVM_DIR/nvm.sh"
 nvm install --lts && npm config set registry '${npm_source}'
@@ -545,7 +544,6 @@ EOF
         fi
 
         script=$(cat <<EOF
-$(proxy_exports)
 export NVM_DIR="\$HOME/.nvm"
 [ -s "\$NVM_DIR/nvm.sh" ] && . "\$NVM_DIR/nvm.sh"
 npm install -g pnpm bun && pnpm setup
@@ -596,7 +594,6 @@ install_rust() {
     artifact "$rust" >/dev/null || { log "未找到标记文件 ${rust}，跳过 rust（touch ${rust} 可启用）"; return 0; }
     for u in $(list_users); do
         script=$(cat <<EOF
-$(proxy_exports)
 export RUSTUP_DIST_SERVER='${RUSTUP_DIST_SERVER}'
 export RUSTUP_UPDATE_ROOT='${RUSTUP_UPDATE_ROOT}'
 curl ${CURL_OPTS[*]} ${CURL_K[*]} -o /tmp/rustup-init.sh '${RUSTUP_INIT_SH}' \
