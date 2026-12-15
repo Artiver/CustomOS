@@ -1023,8 +1023,6 @@ EOF
         printf 'export UV_DEFAULT_INDEX=%q\n' "$python_source"
         printf 'export UV_PYTHON_INSTALL_MIRROR=%q\n' "$uv_python"
         printf 'export UV_INSECURE_HOST=%q\n' "$python_host"
-        printf '\n# go\n'
-        printf 'export PATH=/usr/local/go/bin:$PATH\n'
         printf '\n# 文件末尾保持成功状态，避免被 set -e 的调用方误判\n'
         printf 'true\n'
     } >> "$f"
