@@ -1068,7 +1068,7 @@ declare -A STEP_DESC=(
 
 STEP_ORDER=(source packages software docker docker-config python go ntp
             desktop input user-config minikube nvidia clash)
-DEFAULT_STEPS=(source packages software docker docker-config python ntp)
+DEFAULT_STEPS=(source packages software docker docker-config python go ntp)
 
 usage() {
     cat <<'EOF'
@@ -1078,7 +1078,7 @@ usage() {
   --list                      列出所有步骤
   -h, --help                  显示帮助
 
-默认执行：source packages software docker docker-config python ntp
+默认执行：source packages software docker docker-config python go ntp
 
 可用环境变量见脚本头部注释。
 EOF
